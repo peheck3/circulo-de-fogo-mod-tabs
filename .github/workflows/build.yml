@@ -16,7 +16,12 @@ jobs:
       - name: Baixar arquivos do repositorio
         uses: actions/checkout@v4
 
-      - name: Descompactar zip automaticamente e preparar projeto
+      - name: Configurar .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Descompactar zip, criar stub Sirenix e corrigir codigo
         shell: pwsh
         run: |
           $zip = Get-ChildItem -Filter "PacificRimTABS*.zip" | Select-Object -First 1
@@ -42,6 +47,9 @@ jobs:
 
           $code = $code.Replace('        private static void Postfix(UnitBlueprint __instance, GameObject[] __result)', $targetMethod)
           $code = $code.Replace('var controller = root.AddComponent<PacificRimUnitController>();', 'if (root.GetComponent<PacificRimUnitController>() != null) return; var controller = root.AddComponent<PacificRimUnitController>();')
+          $code = $code.Replace('bp.customCost = cost;', 'bp.customCost = (int)cost;')
+          $code = $code.Replace('bp.MinSizeRandom = 1f;', '')
+          $code = $code.Replace('bp.MaxSizeRandom = 1f;', '')
           Set-Content $cs.FullName $code -Encoding UTF8
 
           Copy-Item "Assembly-CSharp.dll" -Destination "$src/Assembly-CSharp.dll" -Force
@@ -55,6 +63,37 @@ jobs:
             </packageSources>
           </configuration>
           '@ | Set-Content "$src/NuGet.Config" -Encoding UTF8
+
+          # Compila um stub minimo de Sirenix.Serialization.dll (no jogo real, o TABS ja carrega a DLL oficial)
+          $stubDir = "$src/sirenix_stub"
+          New-Item -ItemType Directory -Force -Path $stubDir | Out-Null
+          Copy-Item "$src/NuGet.Config" "$stubDir/NuGet.Config" -Force
+
+          @'
+          using System.Reflection;
+          using UnityEngine;
+          [assembly: AssemblyVersion("2.1.13.0")]
+          namespace Sirenix.OdinInspector {
+              public abstract class SerializedScriptableObject : ScriptableObject { }
+          }
+          '@ | Set-Content "$stubDir/Stub.cs" -Encoding UTF8
+
+          @'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net472</TargetFramework>
+              <AssemblyName>Sirenix.Serialization</AssemblyName>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="UnityEngine.Modules" Version="2019.4.28" IncludeAssets="compile" />
+              <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+            </ItemGroup>
+          </Project>
+          '@ | Set-Content "$stubDir/Sirenix.Serialization.csproj" -Encoding UTF8
+
+          dotnet build "$stubDir/Sirenix.Serialization.csproj" -c Release
+          Copy-Item "$stubDir/bin/Release/net472/Sirenix.Serialization.dll" "$src/Sirenix.Serialization.dll" -Force
+          Remove-Item $stubDir -Recurse -Force
 
           @'
           <Project Sdk="Microsoft.NET.Sdk">
@@ -74,16 +113,15 @@ jobs:
                 <HintPath>Assembly-CSharp.dll</HintPath>
                 <Private>false</Private>
               </Reference>
+              <Reference Include="Sirenix.Serialization">
+                <HintPath>Sirenix.Serialization.dll</HintPath>
+                <Private>false</Private>
+              </Reference>
             </ItemGroup>
           </Project>
           '@ | Set-Content "$src/PacificRimMod.csproj" -Encoding UTF8
 
           echo "SRC_DIR=$src" >> $env:GITHUB_ENV
-
-      - name: Configurar .NET SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
 
       - name: Compilar PacificRimMod.dll
         shell: pwsh
