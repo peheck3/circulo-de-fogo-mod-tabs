@@ -33,6 +33,22 @@ jobs:
           $src = $cs.Directory.FullName
 
           $code = Get-Content $cs.FullName -Raw
+
+          # 1. Corrige busca da pasta PacificRimAssets em qualquer lugar dentro de BepInEx
+          $oldAssets = 'AssetsRoot = Path.Combine(Path.GetDirectoryName(Info.Location), "PacificRimAssets");'
+          $newAssets = @(
+            'AssetsRoot = Path.Combine(Path.GetDirectoryName(Info.Location), "PacificRimAssets");',
+            '            if (!Directory.Exists(AssetsRoot))',
+            '            {',
+            '                try {',
+            '                    var found = Directory.GetFiles(BepInEx.Paths.BepInExRootPath, "gipsy_danger.obj", SearchOption.AllDirectories).FirstOrDefault();',
+            '                    if (found != null) AssetsRoot = Directory.GetParent(Path.GetDirectoryName(found)).FullName;',
+            '                } catch { }',
+            '            }'
+          ) -join "`n"
+          $code = $code.Replace($oldAssets, $newAssets)
+
+          # 2. Corrige patch do Spawn
           $oldAttr = '[HarmonyPatch(typeof(UnitBlueprint), "Spawn", new Type[] { typeof(Vector3), typeof(Quaternion), typeof(Team), typeof(float), typeof(UnitPoolInfo?) })]'
           $code = $code.Replace($oldAttr, '[HarmonyPatch]')
 
@@ -50,6 +66,37 @@ jobs:
           $code = $code.Replace('bp.customCost = cost;', 'bp.customCost = (int)cost;')
           $code = $code.Replace('bp.MinSizeRandom = 1f;', '')
           $code = $code.Replace('bp.MaxSizeRandom = 1f;', '')
+
+          # 3. Usa unidade base limpa (sem bafo de gelo) e remove habilidades/armas antigas
+          $code = $code.Replace('IndexOf("IceGiant", StringComparison.OrdinalIgnoreCase) >= 0) ??', 'IndexOf("Clubber", StringComparison.OrdinalIgnoreCase) >= 0) ??')
+          $code = $code.Replace('IndexOf("TreeGiant", StringComparison.OrdinalIgnoreCase) >= 0) ??', 'IndexOf("Peasant", StringComparison.OrdinalIgnoreCase) >= 0) ??')
+
+          $cleanUnitFix = @(
+            '            bp.m_props = new GameObject[0];',
+            '            bp.objectsToSpawnAsChildren = new GameObject[0];',
+            '            bp.RightWeapon = null;',
+            '            bp.LeftWeapon = null;',
+            '            var unlockProp = bp.Entity.GetType().GetProperty("UnlockKey", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);',
+            '            if (unlockProp != null && unlockProp.CanWrite) unlockProp.SetValue(bp.Entity, "");',
+            '            var unlockField = bp.Entity.GetType().GetField("m_unlockKey", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);',
+            '            if (unlockField != null) unlockField.SetValue(bp.Entity, "");'
+          ) -join "`n"
+          $code = $code.Replace('            bp.m_props = new GameObject[0];', $cleanUnitFix)
+
+          # 4. Garante registro no AssetLoader do TABS
+          $assetFix = @(
+            '            var hotbarField = typeof(LandfallContentDatabase).GetField("m_defaultHotbarFactionIds", flags);',
+            '            var loader = ContentDatabase.Instance().AssetLoader;',
+            '            if (loader != null) {',
+            '                var nonStreamField = loader.GetType().GetField("m_nonStreamableAssets", flags);',
+            '                if (nonStreamField?.GetValue(loader) is Dictionary<DatabaseID, UnityEngine.Object> assetDict) {',
+            '                    assetDict[faction.Entity.GUID] = faction;',
+            '                    foreach (var u in units) assetDict[u.Entity.GUID] = u;',
+            '                }',
+            '            }'
+          ) -join "`n"
+          $code = $code.Replace('            var hotbarField = typeof(LandfallContentDatabase).GetField("m_defaultHotbarFactionIds", flags);', $assetFix)
+
           Set-Content $cs.FullName $code -Encoding UTF8
 
           Copy-Item "Assembly-CSharp.dll" -Destination "$src/Assembly-CSharp.dll" -Force
@@ -64,7 +111,6 @@ jobs:
           </configuration>
           '@ | Set-Content "$src/NuGet.Config" -Encoding UTF8
 
-          # Compila um stub minimo de Sirenix.Serialization.dll (no jogo real, o TABS ja carrega a DLL oficial)
           $stubDir = "$src/sirenix_stub"
           New-Item -ItemType Directory -Force -Path $stubDir | Out-Null
           Copy-Item "$src/NuGet.Config" "$stubDir/NuGet.Config" -Force
@@ -132,12 +178,12 @@ jobs:
         shell: pwsh
         run: |
           $out = "dist/PacificRimMod"
-          New-Item -ItemType Directory -Force -Path $out | Out-Null
-          Copy-Item "$env:SRC_DIR/bin/Release/net472/PacificRimMod.dll" "$out/"
+          New-Item -ItemType Directory -Force -Path "$out/plugins/PacificRimMod" | Out-Null
+          Copy-Item "$env:SRC_DIR/bin/Release/net472/PacificRimMod.dll" "$out/plugins/PacificRimMod/"
+          Copy-Item "$env:SRC_DIR/PacificRimAssets" "$out/plugins/PacificRimMod/PacificRimAssets" -Recurse
           Copy-Item "$env:SRC_DIR/icon.png" "$out/"
           Copy-Item "$env:SRC_DIR/manifest.json" "$out/"
           Copy-Item "$env:SRC_DIR/README.md" "$out/"
-          Copy-Item "$env:SRC_DIR/PacificRimAssets" "$out/PacificRimAssets" -Recurse
           Compress-Archive -Path "$out/*" -DestinationPath "PacificRimMod_Pronto.zip" -Force
 
       - name: Enviar para Releases
