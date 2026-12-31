@@ -27,6 +27,21 @@ jobs:
           $cs = Get-ChildItem -Path "work" -Recurse -Filter "PacificRimMod.cs" | Select-Object -First 1
           $src = $cs.Directory.FullName
 
+          # Corrige o patch do Spawn para nao depender de UnitPoolInfo
+          $code = Get-Content $cs.FullName -Raw
+          $code = $code -replace '\[HarmonyPatch\(typeof\(UnitBlueprint\),\s*"Spawn"[^\]]+\)\]\s*internal static class UnitSpawnPatch\s*\{', @'
+[HarmonyPatch]
+    internal static class UnitSpawnPatch
+    {
+        private static IEnumerable<MethodBase> TargetMethods()
+        {
+            return typeof(UnitBlueprint).GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                .Where(m => m.Name == "Spawn" && m.ReturnType == typeof(GameObject[]));
+        }
+'@
+          $code = $code.Replace('var controller = root.AddComponent<PacificRimUnitController>();', 'if (root.GetComponent<PacificRimUnitController>() != null) return; var controller = root.AddComponent<PacificRimUnitController>();')
+          Set-Content $cs.FullName $code -Encoding UTF8
+
           Copy-Item "Assembly-CSharp.dll" -Destination "$src/Assembly-CSharp.dll" -Force
 
           @'
