@@ -70,9 +70,7 @@ jobs:
           Copy-Item "$src/NuGet.Config" "$stubDir/NuGet.Config" -Force
 
           @'
-          using System.Reflection;
           using UnityEngine;
-          [assembly: AssemblyVersion("2.1.13.0")]
           namespace Sirenix.OdinInspector {
               public abstract class SerializedScriptableObject : ScriptableObject { }
           }
@@ -83,6 +81,7 @@ jobs:
             <PropertyGroup>
               <TargetFramework>net472</TargetFramework>
               <AssemblyName>Sirenix.Serialization</AssemblyName>
+              <AssemblyVersion>2.1.13.0</AssemblyVersion>
             </PropertyGroup>
             <ItemGroup>
               <PackageReference Include="UnityEngine.Modules" Version="2019.4.28" IncludeAssets="compile" />
