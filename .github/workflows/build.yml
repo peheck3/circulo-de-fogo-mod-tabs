@@ -27,19 +27,20 @@ jobs:
           $cs = Get-ChildItem -Path "work" -Recurse -Filter "PacificRimMod.cs" | Select-Object -First 1
           $src = $cs.Directory.FullName
 
-          $patchLines = @(
-            '[HarmonyPatch]',
-            '    internal static class UnitSpawnPatch',
-            '    {',
+          $code = Get-Content $cs.FullName -Raw
+          $oldAttr = '[HarmonyPatch(typeof(UnitBlueprint), "Spawn", new Type[] { typeof(Vector3), typeof(Quaternion), typeof(Team), typeof(float), typeof(UnitPoolInfo?) })]'
+          $code = $code.Replace($oldAttr, '[HarmonyPatch]')
+
+          $targetMethod = @(
             '        private static IEnumerable<MethodBase> TargetMethods()',
             '        {',
             '            return typeof(UnitBlueprint).GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)',
             '                .Where(m => m.Name == "Spawn" && m.ReturnType == typeof(GameObject[]));',
-            '        }'
+            '        }',
+            '        private static void Postfix(UnitBlueprint __instance, GameObject[] __result)'
           ) -join "`n"
 
-          $code = Get-Content $cs.FullName -Raw
-          $code = $code -replace '\[HarmonyPatch\(typeof\(UnitBlueprint\),\s*"Spawn"[^\]]+\)\]\s*internal static class UnitSpawnPatch\s*\{', $patchLines
+          $code = $code.Replace('        private static void Postfix(UnitBlueprint __instance, GameObject[] __result)', $targetMethod)
           $code = $code.Replace('var controller = root.AddComponent<PacificRimUnitController>();', 'if (root.GetComponent<PacificRimUnitController>() != null) return; var controller = root.AddComponent<PacificRimUnitController>();')
           Set-Content $cs.FullName $code -Encoding UTF8
 
